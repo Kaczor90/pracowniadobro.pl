@@ -400,6 +400,63 @@ fieldset.qstep{border:0;margin:0;padding:0;min-width:0}
 .cstatic p{color:var(--ink-2);font-size:var(--fs-sm)}
 @media (max-width:640px){.chapters--still .chapters__sticky{grid-template-columns:1fr}}
 
+/* ---------- Świeca w częściach (sekwencja klatek przy przewijaniu) ----------
+   Klatki z wideo 9:16 (Higgsfield) rysowane na canvasie zależnie od postępu przewijania. Opisy na desktopie
+   stoją po bokach, na wysokości części: --y = środek części jako ułamek wysokości klatki, --reach = pół jej
+   szerokości jako ułamek szerokości klatki (zmierzone na ostatniej klatce). Klatki mają przezroczyste tło (wycięte
+   z wideo), więc leżą na papierowym tle sekcji. --z = przybliżenie złożonej świecy na starcie, ustawia je JS. */
+.xv__track{position:relative;height:440vh}
+.xv__stage{position:sticky;top:calc(var(--head-h) + 12px);height:calc(100vh - var(--head-h) - 36px);min-height:520px;container-type:size;overflow:clip}
+.xv__stage > *{--ar:1.7778;--sw:min(100cqw,100cqh / var(--ar) * .97)}
+.xv__intro{position:absolute;left:0;right:0;top:clamp(8px,2.5vh,28px);z-index:2;display:grid;justify-items:center;gap:14px;text-align:center;will-change:transform,opacity}
+.xv__intro h2{font-size:var(--fs-h2)}
+.xv__intro p{color:var(--ink-2);font-size:var(--fs-lead);max-width:44ch}
+.xv__media{position:absolute;left:50%;top:50%;display:block;width:var(--sw);height:calc(var(--sw) * var(--ar));transform:translate(-50%,calc(-50% + var(--zy,0%))) scale(var(--z,1));transform-origin:50% 51.5%}
+.xv__hint{position:absolute;left:0;right:0;bottom:2%;text-align:center;font:600 var(--fs-xs)/1 var(--sans);letter-spacing:.16em;text-transform:uppercase;color:var(--ink-2)}
+.xv__list{list-style:none;margin:0;padding:0}
+.xv__item{--ty:32px;--lw:calc((.5 - var(--reach)) * var(--sw) + 20px);position:absolute;top:calc(50% + (var(--y) - .5) * var(--sw) * var(--ar));width:min(300px,calc(50cqw - var(--sw) / 2 - 44px));transform:translateY(calc(var(--ty) * -1));opacity:0;transition:opacity .45s var(--ease),transform .45s var(--ease)}
+.xv__item[data-side="r"]{left:calc(50% + var(--sw) / 2 + 32px)}
+.xv__item[data-side="l"]{right:calc(50% + var(--sw) / 2 + 32px);text-align:right}
+.xv__item::before,.xv__item::after{content:"";position:absolute;top:var(--ty);background:var(--line-3);transition:background-color .3s}
+.xv__item::before{height:1px;width:var(--lw)}
+.xv__item::after{width:7px;height:7px;border-radius:50%;margin-top:-3px}
+.xv__item[data-side="r"]::before{right:calc(100% + 10px)}
+.xv__item[data-side="r"]::after{right:calc(100% + 10px + var(--lw) - 3px)}
+.xv__item[data-side="l"]::before{left:calc(100% + 10px)}
+.xv__item[data-side="l"]::after{left:calc(100% + 10px + var(--lw) - 3px)}
+.xv__item.is-on{opacity:.6}
+.xv__item.is-cur{opacity:1}
+.xv__item.is-cur::before,.xv__item.is-cur::after{background:var(--burgund)}
+.xv__item .no{font:600 .75rem/1 var(--sans);letter-spacing:.16em;color:var(--ceglany)}
+.xv__item h3{font-size:clamp(1.125rem,1rem + .4vw,1.375rem);margin-top:8px}
+.xv__item p{color:var(--ink-2);font-size:var(--fs-sm);margin-top:6px}
+.xv__short{display:none}
+/* Wąski ekran: klatki na całą wysokość, przy częściach same krótkie nazwy (bez opisów), z kreską do krawędzi części */
+.xv--compact .xv__track{height:300vh}
+.xv--compact .xv__item{--ty:50%;width:calc(50cqw - var(--reach) * var(--sw) - 26px)}
+.xv--compact .xv__item[data-side="r"]{left:calc(50% + var(--reach) * var(--sw) + 22px)}
+.xv--compact .xv__item[data-side="l"]{right:calc(50% + var(--reach) * var(--sw) + 22px)}
+.xv--compact .xv__item::before{width:14px}
+.xv--compact .xv__item::after{display:none}
+.xv--compact .xv__item[data-side="r"]::before{right:calc(100% + 4px)}
+.xv--compact .xv__item[data-side="l"]::before{left:calc(100% + 4px)}
+.xv--compact .xv__item :is(.no,h3,p){display:none}
+.xv--compact .xv__short{display:block;font:400 clamp(.8125rem,.75rem + .5vw,.9375rem)/1.2 var(--serif);color:var(--ink)}
+.xv--compact .xv__item.is-on{opacity:.75}
+.xv--compact .xv__item.is-cur{opacity:1}
+.xv--compact .xv__item.is-cur .xv__short{color:var(--burgund)}
+@media (max-width:767.98px){.has-tabbar .xv__stage{height:calc(100vh - var(--head-h) - 24px - var(--tb-h) - env(safe-area-inset-bottom,0px));height:calc(100svh - var(--head-h) - 24px - var(--tb-h) - env(safe-area-inset-bottom,0px));min-height:460px}}
+/* Bez animacji (prefers-reduced-motion, niski ekran): ostatnia klatka obok zwykłej listy */
+.xv--still .xv__track{height:auto}
+.xv--still .xv__stage{position:static;height:auto;min-height:0;container-type:normal;display:grid;grid-template-columns:minmax(0,.7fr) minmax(0,1.3fr);gap:32px 56px;align-items:center}
+.xv--still .xv__media{position:relative;left:auto;top:auto;transform:none;--z:1;justify-self:center;width:min(100%,calc(80vh * 9 / 16));height:auto}
+.xv--still .xv__hint{display:none}
+.xv--still .xv__intro{position:static;grid-column:1/-1;margin-bottom:8px}
+.xv--still .xv__list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px 32px}
+.xv--still .xv__item{position:static;width:auto;transform:none;opacity:1;text-align:left}
+.xv--still .xv__item::before,.xv--still .xv__item::after{display:none}
+@media (max-width:640px){.xv--still .xv__stage{grid-template-columns:1fr}.xv--still .xv__media{width:min(100%,calc(60vh * 9 / 16))}.xv--still .xv__list{grid-template-columns:1fr}}
+
 /* ---------- Drobne dobro ---------- */
 .smalls{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:clamp(14px,1.6vw,22px)}
 .smalls .pcard__title{font-size:1.0625rem}

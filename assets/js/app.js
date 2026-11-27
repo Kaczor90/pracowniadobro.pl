@@ -414,6 +414,67 @@
     window.addEventListener('scroll', tick, { passive: true }); window.addEventListener('resize', mode); mode();
   }
 
+  /* Świeca w częściach: klatki wideo (data-frames, data-count) rysowane na canvasie. 0–EXP przewijania to rozkład
+     (klatka 0 → ostatnia), EXP–1 to opis po kolei każdej z siedmiu części. Klatki ładują się, gdy sekcja jest blisko. */
+  function initExplode() {
+    const box = $('[data-explode]'); if (!box) return;
+    const track = $('.xv__track', box); const stage = $('.xv__stage', box); const cv = $('.xv__media', box);
+    const ctx = cv.getContext('2d'); const hint = $('.xv__hint', box); const intro = $('.xv__intro', box); const items = $$('.xv__item', box);
+    const N = +box.dataset.count; const src = (i) => `${box.dataset.frames}f-${String(i).padStart(3, '0')}.webp`;
+    const EXP = 0.42; const clamp = (v) => Math.max(0, Math.min(1, v));
+    const frames = new Array(N); let want = 0; let drawn = -1; let cur = null;
+    /* Na starcie złożona świeca (w klatce 0 zajmuje 0,36–0,67 wysokości) ma stać pod tekstem i zmieścić się w scenie.
+       Z0 = przybliżenie na starcie, ZY = przesunięcie w dół (px); oba maleją do zera wraz z rozkładem. */
+    const C0 = 0.36; const C1 = 0.67; const O = 0.515; let Z0 = 1.7; let ZY = 0;
+    const fit = () => {
+      const H = cv.offsetHeight; const S = stage.offsetHeight; const top = (S - H) / 2;
+      const below = intro.offsetTop + intro.offsetHeight + Math.max(16, S * 0.03); const room = S - 12 - below;
+      Z0 = Math.max(1, Math.min(1.7, room / (H * (C1 - C0))));
+      ZY = Math.max(0, below - (top + H * (O + (C0 - O) * Z0)));
+    };
+    const ready = (im) => im && im.complete && im.naturalWidth > 0;
+    const draw = (i) => {
+      let j = i; while (j > 0 && !ready(frames[j])) j--;
+      if (!ready(frames[j]) || j === drawn) return;
+      ctx.clearRect(0, 0, cv.width, cv.height); ctx.drawImage(frames[j], 0, 0, cv.width, cv.height); drawn = j;
+    };
+    const load = (i) => {
+      if (frames[i]) return;
+      const im = new Image(); im.decoding = 'async';
+      im.onload = () => { if (i <= want && i > drawn) draw(want); };
+      im.src = src(i); frames[i] = im;
+    };
+    let started = false;
+    const start = (all) => {
+      load(0); load(N - 1); if (!all || started) return; started = true;
+      [16, 8, 4, 2, 1].forEach((s) => { for (let i = 0; i < N; i += s) load(i); }); /* najpierw co 16. klatka, potem gęściej */
+    };
+    const render = (p, tour) => {
+      const t = clamp(p / EXP); want = Math.round(t * (N - 1)); draw(want);
+      const k = tour ? Math.pow(1 - t, 1.6) : 0; cv.style.setProperty('--z', (1 + (Z0 - 1) * k).toFixed(4)); cv.style.setProperty('--zy', (ZY * k).toFixed(1) + 'px');
+      const q = tour ? clamp(p / 0.08) : 0; intro.style.opacity = (1 - q).toFixed(3); intro.style.transform = q ? `translateY(${(-48 * q).toFixed(1)}px)` : '';
+      if (hint) hint.style.opacity = 1 - clamp(p / 0.04);
+      const c = !tour ? -1 : p < EXP ? -1 : Math.min(items.length - 1, Math.floor(((p - EXP) / (1 - EXP)) * items.length));
+      if (c === cur) return; cur = c;
+      items.forEach((it, i) => { it.classList.toggle('is-on', tour && i <= c); it.classList.toggle('is-cur', i === c); });
+    };
+    let raf = 0;
+    const tick = () => {
+      raf = 0; if (box.classList.contains('xv--still')) return;
+      const r = track.getBoundingClientRect(); const top = parseFloat(getComputedStyle(stage).top) || 0;
+      render(clamp((top - r.top) / Math.max(1, r.height - stage.offsetHeight)), true);
+    };
+    const onScroll = () => { if (!raf) raf = requestAnimationFrame(tick); };
+    const mode = () => {
+      const still = reduced() || window.innerHeight < 560;
+      box.classList.toggle('xv--still', still); box.classList.toggle('xv--compact', !still && window.innerWidth < 960);
+      cur = null; drawn = -1; if (still) { start(false); render(1, false); } else { fit(); tick(); }
+    };
+    new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) start(!box.classList.contains('xv--still')); }, { rootMargin: '150% 0px' }).observe(box);
+    window.addEventListener('scroll', onScroll, { passive: true }); window.addEventListener('resize', mode); mode();
+    if (document.fonts) document.fonts.ready.then(mode);
+  }
+
   /* ========== SKLEP ========== */
   if (page === 'sklep') {
     const F = [['', 'Wszystko'], ['swiece', 'Świece sojowe'], ['zima', 'Edycja zimowa'], ['tabliczki', 'Tabliczki zapachowe'], ['kartki', 'Kartki Dobre Słowo'], ['zestawy', 'Zestawy z motylem'], ['zestawy-swiec', 'Zestawy świec'], ['bon', 'Bon podarunkowy'], ['dodatki', 'Dodatki']];
@@ -606,6 +667,6 @@
     });
   }
 
-  initStatement(); initChapters();
+  initStatement(); initChapters(); initExplode();
   renderCart();
 })();
