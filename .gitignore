@@ -1,0 +1,12 @@
+# Narzedzia i testy (profile Chrome, zrzuty ekranu) - nie publikujemy
+.taste-skill/
+
+# Wewnetrzna notatka robocza projektu - nie publikujemy
+/README.md
+
+# Smieci systemowe i narzedziowe
+Thumbs.db
+desktop.ini
+.DS_Store
+*.log
+node_modules/
