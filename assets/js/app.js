@@ -414,17 +414,64 @@
     window.addEventListener('scroll', tick, { passive: true }); window.addEventListener('resize', mode); mode();
   }
 
-  /* Świeca w częściach: klatki wideo (data-frames, data-count) rysowane na canvasie. 0–EXP przewijania to rozkład
-     (klatka 0 → ostatnia), EXP–1 to opis po kolei każdej z siedmiu części. Klatki ładują się, gdy sekcja jest blisko. */
+  /* Świeca w częściach: klatki wideo (data-frames, data-count) rysowane na canvasie, sterowane przewijaniem.
+     Przewijanie jest podzielone na takty: wstęp (złożona świeca w przybliżeniu, tekst odpływa, zakrętka się unosi),
+     potem dla każdej części z listy po kolei przejazd wideo do klatki, w której ta część jest już osobno (FR),
+     i postój, w którym wideo ledwo się porusza, a wchodzi opis tej części. Na końcu krótki postój na gotowym widoku.
+     Dzięki temu opisy idą ściśle w kolejności listy 01→07, choć w wideo zapach (03) wyłania się dopiero po wosku,
+     etykiecie i słoiku: wideo po prostu dojeżdża do niego w takcie 03, a 04–06 dostają swoje takty później.
+     Wejście opisów jest czasowe, a przewijanie mówi tylko, ile opisów ma być widać. Kolejka kroków (tytuł, opis,
+     tytuł, opis…) nigdy nie przeskakuje kroku, więc późniejszy opis nie pojawi się przed pełnym wejściem
+     wcześniejszego, także przy szybkim przewijaniu (wtedy kroki idą szybciej). Cofanie zdejmuje je od końca.
+     Klatki ładują się, gdy sekcja jest blisko. */
   function initExplode() {
     const box = $('[data-explode]'); if (!box) return;
     const track = $('.xv__track', box); const stage = $('.xv__stage', box); const cv = $('.xv__media', box);
     const ctx = cv.getContext('2d'); const hint = $('.xv__hint', box); const intro = $('.xv__intro', box); const items = $$('.xv__item', box);
     const N = +box.dataset.count; const src = (i) => `${box.dataset.frames}f-${String(i).padStart(3, '0')}.webp`;
-    const EXP = 0.42; const clamp = (v) => Math.max(0, Math.min(1, v));
-    const frames = new Array(N); let want = 0; let drawn = -1; let cur = null;
+    const clamp = (v) => Math.max(0, Math.min(1, v));
+    /* Tor każdej części w wideo: [klatka, środek części jako ułamek wysokości klatki] (zmierzone na klatkach 45–120),
+       r = pół szerokości części jako ułamek szerokości klatki, at = klatka, od której część jest wyraźnie osobno. */
+    const TRACK = {
+      lid: { at: 42, r: 0.174, y: [[42, 0.31], [45, 0.298], [60, 0.223], [80, 0.146], [100, 0.092], [120, 0.073]] },
+      wick: { at: 50, r: 0.033, y: [[50, 0.36], [60, 0.327], [80, 0.241], [100, 0.191], [120, 0.172]] },
+      drops: { at: 76, r: 0.089, y: [[76, 0.31], [80, 0.298], [100, 0.258], [120, 0.242]] },
+      wax: { at: 52, r: 0.15, y: [[45, 0.45], [60, 0.42], [80, 0.392], [100, 0.361], [120, 0.353]] },
+      label: { at: 56, r: 0.174, y: [[45, 0.57], [60, 0.566], [80, 0.56], [100, 0.543], [120, 0.534]] },
+      jar: { at: 66, r: 0.167, y: [[45, 0.71], [60, 0.735], [80, 0.758], [100, 0.763], [120, 0.761]] },
+      sticker: { at: 94, r: 0.1, y: [[80, 0.875], [100, 0.916], [120, 0.925]] }
+    };
+    const order = items.map((it) => it.dataset.for);
+
+    /* Takty. Waga = udział w długości przewijania. FR = klatka, w której zaczyna się postój danej części:
+       co najmniej 2 klatki po jej wyłonieniu (at) i co najmniej GAP klatek po poprzedniej. Wynik: 44, 52, 78, 86, 94, 102, 110.
+       W postoju wideo pełznie o CREEP klatek (żyje, ale nie ucieka), przejazdy mają wagę zależną od liczby klatek. */
+    const INTRO = 1.4; const HOLD = 1; const OUTRO = 0.8; const GAP = 8; const CREEP = 4;
+    const move = (d) => 0.16 + 0.028 * d;
+    const easeOut = (u) => 1 - Math.pow(1 - u, 1.7); /* wstęp: wideo zaczyna się bardzo powoli, więc tu ruszamy szybciej */
+    const easeInOut = (u) => 0.5 - Math.cos(Math.PI * u) / 2; /* przejazd: łagodnie rusza z postoju i łagodnie do niego dojeżdża */
+    const linear = (u) => u;
+    const FR = {}; order.reduce((prev, k) => (FR[k] = Math.max(TRACK[k].at + 2, prev + GAP)), -Infinity);
+    const SEG = [{ w: INTRO, a: 0, b: FR[order[0]], e: easeOut }];
+    let end = 0;
+    order.forEach((k, i) => {
+      if (i) SEG.push({ w: move(FR[k] - end), a: end, b: FR[k], e: easeInOut });
+      SEG.push({ w: HOLD, a: FR[k], b: FR[k] + CREEP, e: linear, beat: i });
+      end = FR[k] + CREEP;
+    });
+    SEG.push({ w: move(N - 1 - end), a: end, b: N - 1, e: easeInOut }, { w: OUTRO, a: N - 1, b: N - 1, e: linear });
+    const W = SEG.reduce((s, g) => s + g.w, 0); let acc = 0;
+    SEG.forEach((g) => { g.p0 = acc / W; acc += g.w; g.p1 = acc / W; });
+    /* Opis wchodzi chwilę po tym, jak wideo dojedzie do części (8% postoju), a przy cofaniu schodzi wcześniej (przy 40%),
+       żeby zdążył zniknąć, zanim wideo ruszy wstecz i część schowa się z powrotem. */
+    const HOLDS = SEG.filter((g) => g.beat !== undefined);
+    const BEAT = HOLDS.map((g) => g.p0 + (g.p1 - g.p0) * 0.08); const BACK = HOLDS.map((g) => g.p0 + (g.p1 - g.p0) * 0.4);
+    const INTRO_END = SEG[0].p1; const ZOOM_END = SEG[1].p1; /* przybliżenie znika do końca postoju zakrętki */
+    const frameAt = (p) => { const g = SEG.find((s) => p <= s.p1) || SEG[SEG.length - 1]; return g.a + (g.b - g.a) * g.e(clamp((p - g.p0) / (g.p1 - g.p0))); };
+
+    const frames = new Array(N); let want = 0; let drawn = -1;
     /* Na starcie złożona świeca (w klatce 0 zajmuje 0,36–0,67 wysokości) ma stać pod tekstem i zmieścić się w scenie.
-       Z0 = przybliżenie na starcie, ZY = przesunięcie w dół (px); oba maleją do zera wraz z rozkładem. */
+       Z0 = przybliżenie na starcie, ZY = przesunięcie w dół (px); oba maleją do zera do ZOOM_END. */
     const C0 = 0.36; const C1 = 0.67; const O = 0.515; let Z0 = 1.7; let ZY = 0;
     const fit = () => {
       const H = cv.offsetHeight; const S = stage.offsetHeight; const top = (S - H) / 2;
@@ -449,14 +496,52 @@
       load(0); load(N - 1); if (!all || started) return; started = true;
       [16, 8, 4, 2, 1].forEach((s) => { for (let i = 0; i < N; i += s) load(i); }); /* najpierw co 16. klatka, potem gęściej */
     };
+
+    /* Kolejka wejść: krok 2i+1 = tytuł części i (kropka, linia od części, numer i nazwa), krok 2i+2 = jej opis.
+       Czasy kroków (ms) odpowiadają przejściom w CSS. Przy zaległości większej niż jeden opis kroki i przejścia
+       przyspieszają (--xk). Zmiana kierunku działa od razu: przerwane wejście po prostu się cofa. */
+    const DUR = { title: 700, desc: 460, titleOut: 300, descOut: 180 };
+    let shown = 0; let target = 0; let busy = 0; let dir = 0; let timer = 0; let wait = false;
+    const paint = () => items.forEach((it, i) => { it.classList.toggle('is-on', shown > 2 * i); it.classList.toggle('is-full', shown > 2 * i + 1); });
+    const pump = () => {
+      clearTimeout(timer); timer = 0;
+      if (shown === target || wait) return; /* dir zostaje: następny krok w tę samą stronę i tak odczeka do końca bieżącego */
+      const d = target > shown ? 1 : -1; const now = performance.now();
+      if (d === dir && now < busy) { timer = setTimeout(pump, busy - now); return; }
+      const lag = Math.abs(target - shown); const xk = lag > 6 ? 0.3 : lag > 2 ? 0.45 : 1; box.style.setProperty('--xk', xk);
+      shown += d; dir = d; paint();
+      const desc = d > 0 ? shown % 2 === 0 : shown % 2 === 1;
+      const ms = (desc && box.classList.contains('xv--compact') ? 0 : DUR[(desc ? 'desc' : 'title') + (d > 0 ? '' : 'Out')]) * xk;
+      if (!ms) { busy = now; pump(); return; }
+      /* czas kroku liczymy od klatki, w której przejście naprawdę rusza (przy przyciętym wątku bywa to później) */
+      wait = true; requestAnimationFrame(() => { wait = false; busy = performance.now() + ms; pump(); });
+    };
+
+    const lerp = (kf, f) => { let i = 0; while (i < kf.length - 2 && f > kf[i + 1][0]) i++; const [f0, y0] = kf[i]; const [f1, y1] = kf[i + 1]; return y0 + (y1 - y0) * clamp((f - f0) / (f1 - f0)); };
+    let lastP = 0; let back = false;
     const render = (p, tour) => {
-      const t = clamp(p / EXP); want = Math.round(t * (N - 1)); draw(want);
-      const k = tour ? Math.pow(1 - t, 1.6) : 0; cv.style.setProperty('--z', (1 + (Z0 - 1) * k).toFixed(4)); cv.style.setProperty('--zy', (ZY * k).toFixed(1) + 'px');
-      const q = tour ? clamp(p / 0.08) : 0; intro.style.opacity = (1 - q).toFixed(3); intro.style.transform = q ? `translateY(${(-48 * q).toFixed(1)}px)` : '';
+      const fr = tour ? frameAt(p) : N - 1; want = Math.round(fr); draw(want);
+      const k = tour ? Math.pow(1 - clamp(p / ZOOM_END), 1.6) : 0; const z = 1 + (Z0 - 1) * k; const zy = ZY * k;
+      cv.style.setProperty('--z', z.toFixed(4)); cv.style.setProperty('--zy', zy.toFixed(1) + 'px');
+      const q = tour ? clamp(p / (INTRO_END * 0.55)) : 0; intro.style.opacity = (1 - q).toFixed(3); intro.style.transform = q ? `translateY(${(-48 * q).toFixed(1)}px)` : '';
       if (hint) hint.style.opacity = 1 - clamp(p / 0.04);
-      const c = !tour ? -1 : p < EXP ? -1 : Math.min(items.length - 1, Math.floor(((p - EXP) / (1 - EXP)) * items.length));
-      if (c === cur) return; cur = c;
-      items.forEach((it, i) => { it.classList.toggle('is-on', tour && i <= c); it.classList.toggle('is-cur', i === c); });
+      /* linia opisu jedzie za swoją częścią (tor z TRACK, przeliczony przez przybliżenie) */
+      const H = cv.offsetHeight || 1;
+      items.forEach((it) => {
+        const tr = TRACK[it.dataset.for]; if (!tr) return;
+        it.style.setProperty('--y', (O + (lerp(tr.y, fr) - O) * z + zy / H).toFixed(4));
+        it.style.setProperty('--reach', (tr.r * z).toFixed(4));
+      });
+      /* ile opisów ma być widać: tyle, ile taktów już się zaczęło, i nigdy opis części, której nie ma jeszcze osobno
+         w klatce (z zapasem 1,5 klatki). Gdy szybkie cofanie wyprzedzi kolejkę, takie opisy (także te w trakcie
+         znikania) gasną od razu: is-cut wyłącza im przejścia. */
+      let sep = 0; while (sep < order.length && fr >= TRACK[order[sep]].at + 1.5) sep++;
+      items.forEach((it, i) => it.classList.toggle('is-cut', tour && i >= sep));
+      if (p !== lastP) { back = p < lastP; lastP = p; }
+      const beats = tour ? Math.min(sep, (back ? BACK : BEAT).filter((b) => p >= b).length) : order.length;
+      if (shown > sep * 2) { shown = sep * 2; paint(); busy = 0; }
+      box.xv = { p, f: fr, z, zy, shown, target: beats * 2, beats: BEAT }; /* stan do diagnostyki i testów */
+      if (beats * 2 !== target || (shown !== target && !timer)) { target = beats * 2; pump(); }
     };
     let raf = 0;
     const tick = () => {
@@ -468,7 +553,8 @@
     const mode = () => {
       const still = reduced() || window.innerHeight < 560;
       box.classList.toggle('xv--still', still); box.classList.toggle('xv--compact', !still && window.innerWidth < 960);
-      cur = null; drawn = -1; if (still) { start(false); render(1, false); } else { fit(); tick(); }
+      drawn = -1;
+      if (still) { start(false); clearTimeout(timer); timer = 0; render(1, false); shown = target; paint(); } else { fit(); tick(); }
     };
     new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) start(!box.classList.contains('xv--still')); }, { rootMargin: '150% 0px' }).observe(box);
     window.addEventListener('scroll', onScroll, { passive: true }); window.addEventListener('resize', mode); mode();
